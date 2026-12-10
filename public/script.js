@@ -1,4 +1,75 @@
 
+// SIDEBAR PAGE NAVIGATION
+
+const pageInfo = {
+  dashboard: {
+    title: "Dashboard",
+    description: "Monitor website security and analyze HTTP response headers."
+  },
+  scanner: {
+    title: "Security Scanner",
+    description: "Enter a website URL to perform a security header scan."
+  },
+  overview: {
+    title: "Security Overview",
+    description: "View security score and website scan information."
+  },
+  findings: {
+    title: "Findings & Fixes",
+    description: "Inspect missing headers, weak configurations and recommendations."
+  },
+  smartfix: {
+    title: "Smart Fix Generator",
+    description: "Generate server configuration examples for missing or weak security headers."
+  },
+  report: {
+    title: "Report Generator",
+    description: "Preview and print a security assessment report for the latest scan."
+  }
+};
+
+function showPage(pageName) {
+  const page = pageInfo[pageName];
+
+  if (!page) return;
+
+  document.querySelectorAll(".page-section").forEach(section => {
+    section.classList.add("hidden");
+  });
+
+  document.querySelectorAll(".nav-item").forEach(item => {
+    item.classList.toggle(
+      "active",
+      item.dataset.page === pageName
+    );
+  });
+
+  const selectedPage = document.getElementById(pageName + "Page");
+
+  if (selectedPage) {
+    selectedPage.classList.remove("hidden");
+  }
+
+  document.getElementById("pageTitle").textContent = page.title;
+  document.getElementById("pageDescription").textContent =
+    page.description;
+}
+
+document.querySelectorAll(".nav-item").forEach(item => {
+  item.addEventListener("click", () => {
+    showPage(item.dataset.page);
+  });
+});
+
+document.querySelectorAll("[data-go]").forEach(button => {
+  button.addEventListener("click", () => {
+    showPage(button.dataset.go);
+  });
+});
+
+// Open dashboard initially
+showPage("dashboard");
+
 const scanForm = document.getElementById("scanForm");
 const urlInput = document.getElementById("url");
 const scanBtn = document.getElementById("scanBtn");
@@ -25,6 +96,32 @@ const detailsList = document.getElementById("detailsList");
 const targetInfo = document.getElementById("targetInfo");
 const httpInfo = document.getElementById("httpInfo");
 const scanFooter = document.getElementById("scanFooter");
+
+// Dashboard elements
+const dashboardScore = document.getElementById("dashboardScore");
+const dashboardChecked = document.getElementById("dashboardChecked");
+const dashboardPresent = document.getElementById("dashboardPresent");
+const dashboardFindings = document.getElementById("dashboardFindings");
+const dashboardTarget = document.getElementById("dashboardTarget");
+
+// Smart Fix Generator elements
+const fixPlatform = document.getElementById("fixPlatform");
+const generateFixBtn = document.getElementById("generateFixBtn");
+const copyFixBtn = document.getElementById("copyFixBtn");
+const fixOutput = document.getElementById("fixOutput");
+
+// Report Generator elements
+const reportWebsite = document.getElementById("reportWebsite");
+const reportScore = document.getElementById("reportScore");
+const reportRating = document.getElementById("reportRating");
+const reportDate = document.getElementById("reportDate");
+const generateReportBtn = document.getElementById("generateReportBtn");
+const downloadReportBtn = document.getElementById("downloadReportBtn");
+const reportPreview = document.getElementById("reportPreview");
+
+// Latest successful scan is shared by the new features.
+let latestScan = null;
+let latestFixCode = "";
 
 const GAUGE_CIRCUMFERENCE = 2 * Math.PI * 54;
 
@@ -307,28 +404,54 @@ function showScanResults(data) {
     (item) => normalizeStatus(item.status) !== "present"
   ).length;
 
-  // Update the security score gauge
+  const checked = data.checked ?? headers.length;
+  const presentCount = data.present ?? present;
+  const findingCount = data.findings ?? findings;
+  const website = data.url || urlInput.value;
+  const scanTime = new Date().toLocaleString();
+
+  // Keep the actual scan data for Smart Fix Generator and Report Generator.
+  latestScan = {
+    ...data,
+    headers,
+    score,
+    rating,
+    website,
+    checked,
+    present: presentCount,
+    findings: findingCount,
+    scanTime
+  };
+
+  updateReportSummary();
+
+  // Update Security Overview
   updateGauge(score, rating);
 
-  // Update dashboard statistics
-  checkedValue.textContent = data.checked ?? headers.length;
-  presentValue.textContent = data.present ?? present;
-  findingValue.textContent = data.findings ?? findings;
+  checkedValue.textContent = checked;
+  presentValue.textContent = presentCount;
+  findingValue.textContent = findingCount;
 
-  // Update scan status
   scanStatus.textContent = "SCAN COMPLETE";
   scanStatus.style.color = "#3ce5a1";
 
-  // Update target and HTTP information
-  targetInfo.textContent = data.url || urlInput.value;
-
+  targetInfo.textContent = website;
   httpInfo.textContent = data.statusCode
     ? `HTTP ${data.statusCode}`
     : "Response received";
 
-  scanFooter.textContent = new Date().toLocaleString();
+  scanFooter.textContent = scanTime;
 
-  // Render the results
+  // Update Dashboard cards
+  dashboardScore.textContent = `${score}/100`;
+  dashboardChecked.textContent = checked;
+  dashboardPresent.textContent = presentCount;
+  dashboardFindings.textContent = findingCount;
+
+  dashboardTarget.textContent =
+    `Website: ${website} | Last scan: ${scanTime}`;
+
+  // Update Findings and Fixes
   renderHeaderTable(headers);
   renderDetails(headers);
 }
@@ -382,7 +505,7 @@ scanForm.addEventListener("submit", async (event) => {
 
     // Display scan results
     showScanResults(data);
-
+    showPage("dashboard");
     setMessage("Scan completed successfully.", "success");
   } catch (error) {
     setMessage(
@@ -399,3 +522,324 @@ scanForm.addEventListener("submit", async (event) => {
     scanBtnText.textContent = "Run Security Scan →";
   }
 });
+
+// ============================================================
+// SMART FIX GENERATOR
+// ============================================================
+
+// These are starter configuration examples. Review them against
+// the website's actual requirements before deploying them.
+const securityHeaderFixes = [
+  {
+    name: "Content-Security-Policy",
+    apache: `Header always set Content-Security-Policy "default-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'self'"`,
+    nginx: `add_header Content-Security-Policy "default-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'self'" always;`,
+    express: `res.setHeader("Content-Security-Policy", "default-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'self'");`
+  },
+  {
+    name: "Strict-Transport-Security",
+    apache: `Header always set Strict-Transport-Security "max-age=31536000"`,
+    nginx: `add_header Strict-Transport-Security "max-age=31536000" always;`,
+    express: `res.setHeader("Strict-Transport-Security", "max-age=31536000");`
+  },
+  {
+    name: "X-Frame-Options",
+    apache: `Header always set X-Frame-Options "SAMEORIGIN"`,
+    nginx: `add_header X-Frame-Options "SAMEORIGIN" always;`,
+    express: `res.setHeader("X-Frame-Options", "SAMEORIGIN");`
+  },
+  {
+    name: "X-Content-Type-Options",
+    apache: `Header always set X-Content-Type-Options "nosniff"`,
+    nginx: `add_header X-Content-Type-Options "nosniff" always;`,
+    express: `res.setHeader("X-Content-Type-Options", "nosniff");`
+  },
+  {
+    name: "Referrer-Policy",
+    apache: `Header always set Referrer-Policy "strict-origin-when-cross-origin"`,
+    nginx: `add_header Referrer-Policy "strict-origin-when-cross-origin" always;`,
+    express: `res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");`
+  },
+  {
+    name: "Permissions-Policy",
+    apache: `Header always set Permissions-Policy "camera=(), microphone=(), geolocation=()"`,
+    nginx: `add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;`,
+    express: `res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");`
+  },
+  {
+    name: "Cross-Origin-Opener-Policy",
+    apache: `Header always set Cross-Origin-Opener-Policy "same-origin"`,
+    nginx: `add_header Cross-Origin-Opener-Policy "same-origin" always;`,
+    express: `res.setHeader("Cross-Origin-Opener-Policy", "same-origin");`
+  }
+];
+
+function getHeaderName(item) {
+  return String(item.header || item.name || "").trim().toLowerCase();
+}
+
+function generateFixCode(platform) {
+  if (!latestScan) {
+    return "Please run a successful website scan first.";
+  }
+
+  const findings = latestScan.headers.filter(item =>
+    normalizeStatus(item.status) !== "present"
+  );
+
+  if (findings.length === 0) {
+    return "No missing or weak security headers were detected by this scan.";
+  }
+
+  const fixes = findings.map(item => {
+    const headerName = getHeaderName(item);
+
+    // HSTS should only be enabled after HTTPS is correctly configured.
+    if (
+      headerName === "strict-transport-security" &&
+      !latestScan.website.toLowerCase().startsWith("https://")
+    ) {
+      return null;
+    }
+
+    return securityHeaderFixes.find(
+      fix => fix.name.toLowerCase() === headerName
+    );
+  }).filter(Boolean);
+
+  if (fixes.length === 0) {
+    return "No applicable configuration was generated. For an HTTP website, configure HTTPS first before enabling HSTS.";
+  }
+
+  if (platform === "express") {
+    return [
+      "// Add this middleware before your application routes.",
+      "app.use((req, res, next) => {",
+      ...fixes.map(fix => `  ${fix.express}`),
+      "  next();",
+      "});"
+    ].join("\n");
+  }
+
+  if (platform === "nginx") {
+    return [
+      "# Add these directives inside the appropriate server block.",
+      ...fixes.map(fix => fix.nginx)
+    ].join("\n");
+  }
+
+  return [
+    "# Add these directives inside the appropriate Apache VirtualHost.",
+    ...fixes.map(fix => fix.apache)
+  ].join("\n");
+}
+
+if (generateFixBtn && fixPlatform && fixOutput) {
+  generateFixBtn.addEventListener("click", () => {
+    latestFixCode = generateFixCode(fixPlatform.value);
+    fixOutput.textContent = latestFixCode;
+  });
+}
+
+if (copyFixBtn && fixOutput) {
+  copyFixBtn.addEventListener("click", async () => {
+    if (!latestFixCode) {
+      setMessage("Generate the configuration code first.");
+      return;
+    }
+
+    try {
+      await navigator.clipboard.writeText(latestFixCode);
+      const originalText = copyFixBtn.textContent;
+      copyFixBtn.textContent = "Copied!";
+
+      window.setTimeout(() => {
+        copyFixBtn.textContent = originalText || "Copy Code";
+      }, 1800);
+    } catch (error) {
+      // Fallback for browsers where Clipboard API is unavailable.
+      const temporary = document.createElement("textarea");
+      temporary.value = latestFixCode;
+      temporary.setAttribute("readonly", "");
+      temporary.style.position = "fixed";
+      temporary.style.opacity = "0";
+      document.body.appendChild(temporary);
+      temporary.select();
+
+      const copied = document.execCommand("copy");
+      temporary.remove();
+
+      copyFixBtn.textContent = copied ? "Copied!" : "Copy failed";
+      window.setTimeout(() => {
+        copyFixBtn.textContent = "Copy Code";
+      }, 1800);
+    }
+  });
+}
+
+// ============================================================
+// REPORT GENERATOR
+// ============================================================
+
+function escapeReportHTML(value) {
+  return String(value ?? "").replace(/[&<>"']/g, character => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;"
+  })[character]);
+}
+
+function updateReportSummary() {
+  if (!latestScan) return;
+
+  if (reportWebsite) reportWebsite.textContent = latestScan.website;
+  if (reportScore) reportScore.textContent = `${latestScan.score}/100`;
+  if (reportRating) reportRating.textContent = latestScan.rating;
+  if (reportDate) reportDate.textContent = latestScan.scanTime;
+  if (downloadReportBtn) downloadReportBtn.disabled = false;
+}
+
+function buildReportHTML() {
+  if (!latestScan) return "";
+
+  const rows = latestScan.headers.map(item => {
+    const status = normalizeStatus(item.status);
+    const risk = normalizeRisk(item.risk);
+
+    return `
+      <tr>
+        <td>${escapeReportHTML(item.header || item.name || "Unknown header")}</td>
+        <td>${status.toUpperCase()}</td>
+        <td>${risk.toUpperCase()}</td>
+        <td>${escapeReportHTML(item.value || "Not detected")}</td>
+        <td>${escapeReportHTML(item.recommendation || "No recommendation provided")}</td>
+      </tr>
+    `;
+  }).join("");
+
+  return `
+    <div class="report-document">
+      <h2>HTTPScan - Security Assessment Report</h2>
+
+      <p><strong>Website:</strong> ${escapeReportHTML(latestScan.website)}</p>
+      <p><strong>Scan date:</strong> ${escapeReportHTML(latestScan.scanTime)}</p>
+      <p><strong>HTTP status:</strong> ${escapeReportHTML(
+        latestScan.statusCode ? `HTTP ${latestScan.statusCode}` : "Not provided"
+      )}</p>
+      <p><strong>Security score:</strong> ${escapeReportHTML(latestScan.score)}/100</p>
+      <p><strong>Security rating:</strong> ${escapeReportHTML(latestScan.rating)}</p>
+      <p><strong>Headers checked:</strong> ${escapeReportHTML(latestScan.checked)}</p>
+      <p><strong>Headers present:</strong> ${escapeReportHTML(latestScan.present)}</p>
+      <p><strong>Findings:</strong> ${escapeReportHTML(latestScan.findings)}</p>
+
+      <h3>HTTP Security Header Analysis</h3>
+      <table>
+        <thead>
+          <tr>
+            <th>Security Header</th>
+            <th>Status</th>
+            <th>Risk</th>
+            <th>Observed Value</th>
+            <th>Recommendation</th>
+          </tr>
+        </thead>
+        <tbody>${rows}</tbody>
+      </table>
+
+      <h3>Assessment Notes</h3>
+      <p>
+        This report summarizes the HTTP security headers observed by HTTPScan.
+        Missing or weak headers indicate areas that may need review.
+      </p>
+      <p>
+        This is a heuristic header assessment. It is not a complete penetration
+        test and does not guarantee that the website is secure.
+      </p>
+      <p><strong>Generated by HTTPScan.</strong></p>
+    </div>
+  `;
+}
+
+if (generateReportBtn && reportPreview) {
+  generateReportBtn.addEventListener("click", () => {
+    if (!latestScan) {
+      reportPreview.textContent = "Please scan a website first.";
+      return;
+    }
+
+    reportPreview.innerHTML = buildReportHTML();
+    updateReportSummary();
+  });
+}
+
+if (downloadReportBtn) {
+  downloadReportBtn.disabled = true;
+
+  downloadReportBtn.addEventListener("click", () => {
+    if (!latestScan) {
+      alert("Please scan a website first.");
+      return;
+    }
+
+    const printWindow = window.open("", "_blank");
+
+    if (!printWindow) {
+      alert("Please allow pop-ups to print or save the report as PDF.");
+      return;
+    }
+
+    printWindow.document.open();
+    printWindow.document.write(`
+      <!DOCTYPE html>
+      <html lang="en">
+      <head>
+        <meta charset="UTF-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <title>HTTPScan Security Report</title>
+        <style>
+          body {
+            font-family: Arial, sans-serif;
+            color: #172033;
+            margin: 28px;
+            line-height: 1.5;
+          }
+          h2 { color: #123c55; margin-bottom: 20px; }
+          h3 { color: #123c55; margin-top: 28px; }
+          table {
+            width: 100%;
+            border-collapse: collapse;
+            table-layout: fixed;
+          }
+          th, td {
+            border: 1px solid #cbd5e1;
+            padding: 8px;
+            text-align: left;
+            vertical-align: top;
+            font-size: 11px;
+            overflow-wrap: anywhere;
+          }
+          th { background: #eaf0f5; }
+          p { overflow-wrap: anywhere; }
+          @media print {
+            body { margin: 12mm; }
+            tr { break-inside: avoid; }
+          }
+        </style>
+      </head>
+      <body>
+        ${buildReportHTML()}
+      </body>
+      </html>
+    `);
+    printWindow.document.close();
+
+    printWindow.onload = () => {
+      printWindow.focus();
+      printWindow.print();
+    };
+  });
+}
+
+// Populate report summary whenever a scan is completed.
